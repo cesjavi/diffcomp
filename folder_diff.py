@@ -15,47 +15,79 @@ def is_text_file(filepath):
         return False
 
 def compare_folders(dir1, dir2):
+    """
+    Compare two directories and return a dictionary with the results.
+    """
     dcmp = filecmp.dircmp(dir1, dir2)
-    print_diff(dcmp)
+    return collect_diff_data(dcmp)
 
-def print_diff(dcmp):
+def collect_diff_data(dcmp):
+    """
+    recursively collect diff data
+    """
+    result = {
+        'left': dcmp.left,
+        'right': dcmp.right,
+        'left_only': dcmp.left_only,
+        'right_only': dcmp.right_only,
+        'diff_files': dcmp.diff_files,
+        'subdirs': {}
+    }
+    
+    for sub_name, sub_dcmp in dcmp.subdirs.items():
+        result['subdirs'][sub_name] = collect_diff_data(sub_dcmp)
+        
+    return result
+
+def get_file_diff(path1, path2):
+    """
+    Get the unified diff for two files. Returns None if binary or error.
+    """
+    if not (is_text_file(path1) and is_text_file(path2)):
+        return None
+        
+    try:
+        with open(path1, 'r', encoding='utf-8') as f1, open(path2, 'r', encoding='utf-8') as f2:
+            diff = difflib.unified_diff(
+                f1.readlines(),
+                f2.readlines(),
+                fromfile=path1,
+                tofile=path2,
+            )
+            return "".join(diff)
+    except Exception:
+        return None
+
+def print_diff(diff_data):
     # Print unique files
-    if dcmp.left_only:
-        print(f"Files only in {dcmp.left}:")
-        for f in dcmp.left_only:
+    if diff_data['left_only']:
+        print(f"Files only in {diff_data['left']}:")
+        for f in diff_data['left_only']:
             print(f"\t{f}")
 
-    if dcmp.right_only:
-        print(f"Files only in {dcmp.right}:")
-        for f in dcmp.right_only:
+    if diff_data['right_only']:
+        print(f"Files only in {diff_data['right']}:")
+        for f in diff_data['right_only']:
             print(f"\t{f}")
 
     # Print differing files
-    if dcmp.diff_files:
-        print(f"Files differing in {dcmp.left} and {dcmp.right}:")
-        for f in dcmp.diff_files:
+    if diff_data['diff_files']:
+        print(f"Files differing in {diff_data['left']} and {diff_data['right']}:")
+        for f in diff_data['diff_files']:
             print(f"\t{f}")
             # Show diff
-            path1 = os.path.join(dcmp.left, f)
-            path2 = os.path.join(dcmp.right, f)
-
-            if is_text_file(path1) and is_text_file(path2):
-                with open(path1, 'r', encoding='utf-8') as f1, open(path2, 'r', encoding='utf-8') as f2:
-                    diff = difflib.unified_diff(
-                        f1.readlines(),
-                        f2.readlines(),
-                        fromfile=path1,
-                        tofile=path2,
-                    )
-                    for line in diff:
-                        print(line, end='')
-                    print() # Ensure newline after diff
+            path1 = os.path.join(diff_data['left'], f)
+            path2 = os.path.join(diff_data['right'], f)
+            
+            diff_text = get_file_diff(path1, path2)
+            if diff_text is not None:
+                print(diff_text)
             else:
-                print("\t(Binary files differ)")
+                 print("\t(Binary files differ)")
 
     # Recurse
-    for sub_dcmp in dcmp.subdirs.values():
-        print_diff(sub_dcmp)
+    for sub_data in diff_data['subdirs'].values():
+        print_diff(sub_data)
 
 if __name__ == "__main__":
     if len(sys.argv) != 3:
@@ -73,4 +105,5 @@ if __name__ == "__main__":
         print(f"Error: {folder2} is not a directory")
         sys.exit(1)
 
-    compare_folders(folder1, folder2)
+    diff_results = compare_folders(folder1, folder2)
+    print_diff(diff_results)
