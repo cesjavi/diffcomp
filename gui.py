@@ -13,7 +13,39 @@ class DiffApp(ctk.CTk):
         super().__init__()
 
         self.title("DiffComp Pro")
-        self.geometry("900x700")
+        self.title("DiffComp Pro")
+        
+        # Load Config
+        self.config_dir = os.path.expanduser("~/.config/DiffCompPro")
+        self.config_file = os.path.join(self.config_dir, "config.json")
+        self.config = self.load_config()
+
+        # Set Geometry from Config or Default
+        width = self.config.get("width", 900)
+        height = self.config.get("height", 700)
+        x = self.config.get("x", 100)
+        y = self.config.get("y", 100)
+        self.geometry(f"{width}x{height}+{x}+{y}")
+        
+        # Set App Icon
+        try:
+            from PIL import Image, ImageTk
+            icon_path = os.path.join(os.path.dirname(__file__), "app_icon.png")
+            if os.path.exists(icon_path):
+                icon_image = ImageTk.PhotoImage(file=icon_path)
+                self.iconphoto(False, icon_image)
+        except Exception as e:
+            print(f"Failed to load icon: {e}")
+            # Fallback for simple cases if PIL fails or is missing (though we just import it)
+            try:
+                icon_path = os.path.join(os.path.dirname(__file__), "app_icon.png")
+                if os.path.exists(icon_path):
+                     img = tk.PhotoImage(file=icon_path)
+                     self.iconphoto(False, img)
+            except:
+                pass
+
+        self.protocol("WM_DELETE_WINDOW", self.on_closing)
 
         # Configure grid layout (4x4)
         self.grid_columnconfigure(1, weight=1)
@@ -138,7 +170,17 @@ class DiffApp(ctk.CTk):
             offvalue=False
         )
         # Only show/pack when Side-by-Side is active? Let's leave it hidden initially
-        # self.sync_scroll_chk.pack(side="left", padx=10) 
+        # Font Size Controls
+        self.btn_zoom_out = ctk.CTkButton(self.toolbar_frame, text="-", width=30, command=lambda: self.change_font_size(-1))
+        self.btn_zoom_out.pack(side="right", padx=5)
+        
+        self.lbl_font_size = ctk.CTkLabel(self.toolbar_frame, text="12")
+        self.lbl_font_size.pack(side="right", padx=5)
+        
+        self.btn_zoom_in = ctk.CTkButton(self.toolbar_frame, text="+", width=30, command=lambda: self.change_font_size(1))
+        self.btn_zoom_in.pack(side="right", padx=5)
+
+        # Unified Diff Textbox 
 
         # Unified Diff Textbox
         self.unified_diff_text = ctk.CTkTextbox(self.diff_container, font=("Courier", 12))
@@ -147,10 +189,24 @@ class DiffApp(ctk.CTk):
         # Side-by-Side Container (Holds PanedWindow + Minimap)
         self.side_by_side_container = ctk.CTkFrame(self.diff_container, fg_color="transparent")
         self.side_by_side_container.grid_columnconfigure(0, weight=1)
-        self.side_by_side_container.grid_rowconfigure(0, weight=1)
+        self.side_by_side_container.grid_rowconfigure(1, weight=1)
+
+        # Legend Frame (Top of Side-by-Side)
+        self.legend_frame = ctk.CTkFrame(self.side_by_side_container, height=30, fg_color="transparent")
+        self.legend_frame.grid(row=0, column=0, columnspan=2, sticky="ew", padx=5, pady=2)
+        
+        # Legend Items
+        self.lbl_legend_mod = ctk.CTkLabel(self.legend_frame, text="Modified", text_color="#ffff00", font=("Arial", 10, "bold"))
+        self.lbl_legend_mod.pack(side="left", padx=10)
+        
+        self.lbl_legend_add = ctk.CTkLabel(self.legend_frame, text="Added", text_color="#00ff00", font=("Arial", 10, "bold"))
+        self.lbl_legend_add.pack(side="left", padx=10)
+        
+        self.lbl_legend_del = ctk.CTkLabel(self.legend_frame, text="Deleted", text_color="#ff0000", font=("Arial", 10, "bold"))
+        self.lbl_legend_del.pack(side="left", padx=10)
 
         self.side_by_side_paned = tk.PanedWindow(self.side_by_side_container, orient=tk.HORIZONTAL, sashwidth=4, bg="#2b2b2b")
-        self.side_by_side_paned.grid(row=0, column=0, sticky="nsew")
+        self.side_by_side_paned.grid(row=1, column=0, sticky="nsew")
         
         # Helper to create Editor with Line Numbers
         def create_editor_frame(parent):
@@ -187,7 +243,8 @@ class DiffApp(ctk.CTk):
 
         # Minimap (Right side of the container)
         self.minimap = tk.Canvas(self.side_by_side_container, width=15, bg="#2b2b2b", highlightthickness=0)
-        self.minimap.grid(row=0, column=1, sticky="ns")
+        self.minimap.grid(row=1, column=1, sticky="ns")
+        self.minimap.bind("<Button-1>", self.on_minimap_click)
 
         # Configure tags for highlighting
         for text_widget in [self.left_file_text, self.right_file_text]:
@@ -207,6 +264,54 @@ class DiffApp(ctk.CTk):
         self.tree.tag_configure('added', foreground='#a6e22e') # Green
         self.tree.tag_configure('deleted', foreground='#f92672') # Red
         self.tree.tag_configure('dir', foreground='#66d9ef') # Blue
+        
+        # Font size state
+        self.current_font_size = self.config.get("font_size", 12)
+        
+        # Apply initial font size (need to update UI first or do it via method)
+        # We can't call change_font_size(0) yet because widgets aren't fully ready? 
+        # Actually they are initialized, but let's do it after mainloop starts or just set defaults on creation.
+        # Simpler: just call change_font_size(0) at the end of init to sync everything.
+        self.after(100, lambda: self.change_font_size(0))
+
+    def load_config(self):
+        if not os.path.exists(self.config_dir):
+            os.makedirs(self.config_dir, exist_ok=True)
+            
+        if not os.path.exists(self.config_file):
+            return {"width": 900, "height": 700, "x": 100, "y": 100, "font_size": 12}
+            
+        try:
+            import json
+            with open(self.config_file, "r") as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"Error loading config: {e}")
+            return {}
+
+    def save_config(self):
+        # Update current geometry
+        # geometry() returns string like "900x700+100+100"
+        try:
+            geom = self.geometry()
+            size = geom.split('+')[0].split('x')
+            pos = geom.split('+')[1:]
+            
+            self.config["width"] = int(size[0])
+            self.config["height"] = int(size[1])
+            self.config["x"] = int(pos[0])
+            self.config["y"] = int(pos[1])
+            self.config["font_size"] = self.current_font_size
+            
+            import json
+            with open(self.config_file, "w") as f:
+                json.dump(self.config, f)
+        except Exception as e:
+            print(f"Error saving config: {e}")
+
+    def on_closing(self):
+        self.save_config()
+        self.destroy()
 
     def on_scroll(self, source_text, source_lines, target_text, target_lines, *args):
         if self._syncing_scroll:
@@ -351,10 +456,27 @@ class DiffApp(ctk.CTk):
             elif tag == 'delete': color = "red"
             elif tag == 'insert': color = "green"
             
-            if tag in ('insert', 'replace'):
-                y1 = j1 * y_ratio
-                y2 = max(j2 * y_ratio, y1 + 2)
-                self.minimap.create_rectangle(0, y1, 15, y2, fill=color, outline="")
+            # Always draw, including deletes (as thin lines)
+            y1 = j1 * y_ratio
+            y2 = max(j2 * y_ratio, y1 + 2)
+            self.minimap.create_rectangle(0, y1, 15, y2, fill=color, outline="")
+
+    def on_minimap_click(self, event):
+        h = self.minimap.winfo_height()
+        if h <= 0: return
+        fraction = event.y / h
+        
+        # Sync scroll both windows
+        self.left_file_text.yview_moveto(fraction)
+        self.right_file_text.yview_moveto(fraction)
+        
+        # Manually trigger yview update for linenos if they desync (the bound scroll command handles normal scrolling, 
+        # but yview_moveto might bypass it depending on implementation. 
+        # However, since we defined yscrollcommand on the widgets earlier, it should trigger the on_scroll callback 
+        # IF the widget moves. But CTkTextbox yview_moveto might not fire the callback associated with scrollbar.
+        # Let's explicitly sync everything just in case.)
+        self.left_linenos.yview_moveto(fraction)
+        self.right_linenos.yview_moveto(fraction)
     
     def update_linenos(self, text_widget, lineno_widget, content):
         lines = content.count('\n') + 1
@@ -502,6 +624,25 @@ class DiffApp(ctk.CTk):
             flat['diff_paths'].update(sub_flat['diff_paths'])
             
         return flat
+
+    def change_font_size(self, delta):
+        new_size = self.current_font_size + delta
+        if new_size < 6 or new_size > 30:
+            return
+            
+        self.current_font_size = new_size
+        self.lbl_font_size.configure(text=str(new_size))
+        
+        new_font = ("Courier", new_size)
+        
+        # Update all text widgets
+        self.unified_diff_text.configure(font=new_font)
+        self.left_file_text.configure(font=new_font)
+        self.right_file_text.configure(font=new_font)
+        
+        # Update line numbers
+        self.left_linenos.configure(font=new_font)
+        self.right_linenos.configure(font=new_font)
 
     def show_diff(self, filename):
         pass
